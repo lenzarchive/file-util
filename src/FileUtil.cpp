@@ -3,6 +3,19 @@
 #include <sys/types.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#define FU_LSEEK _lseeki64
+#define FU_MKDIR(p) _mkdir(p)
+#define FU_OPEN_FLAGS (O_RDONLY | _O_BINARY)
+typedef long long fu_off_t;
+#else
+#define FU_LSEEK lseek
+#define FU_MKDIR(p) mkdir(p, 0744)
+#define FU_OPEN_FLAGS O_RDONLY
+typedef off_t fu_off_t;
+#endif
 #include <stdexcept>
 #ifdef HAVE_LOGGER
 #include <log.h>
@@ -46,12 +59,12 @@ void FileUtil::mkdirRecursive(std::string const& path) {
     if (exists(path))
         throw std::runtime_error(std::string("File exists and is not a directory: ") + path);
     mkdirRecursive(getParent(path));
-    if (mkdir(path.c_str(), 0744) != 0)
+    if (FU_MKDIR(path.c_str()) != 0)
         throw std::runtime_error(std::string("mkdir failed, path = ") + path);
 }
 
 bool FileUtil::readFile(std::string const &path, std::string &out) {
-    int fd = open(path.c_str(), O_RDONLY);
+    int fd = open(path.c_str(), FU_OPEN_FLAGS);
     if (fd < 0) {
 #if defined(HAVE_LOGGER) && !defined(NDEBUG)
         Log::error("FileUtil", "readFile: not found: %s\n", path.c_str());
@@ -66,8 +79,8 @@ bool FileUtil::readFile(std::string const &path, std::string &out) {
 #endif
         return false;
     }
-    auto size = lseek(fd, 0, SEEK_END);
-    if (size == (off_t) -1) {
+    fu_off_t size = FU_LSEEK(fd, 0, SEEK_END);
+    if (size == (fu_off_t) -1) {
 #ifdef HAVE_LOGGER
         Log::error("FileUtil", "readFile: lseek error\n");
 #endif
@@ -75,7 +88,7 @@ bool FileUtil::readFile(std::string const &path, std::string &out) {
         return false;
     }
     out.resize((size_t) size);
-    lseek(fd, 0, SEEK_SET);
+    FU_LSEEK(fd, 0, SEEK_SET);
     for (size_t o = 0; o < (size_t) size; ) {
         int res = read(fd, &out[o], size - o);
         if (res < 0) {
